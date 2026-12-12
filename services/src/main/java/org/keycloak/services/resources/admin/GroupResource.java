@@ -130,6 +130,7 @@ public class GroupResource {
     })
     public Response updateGroup(GroupRepresentation rep) {
         this.auth.groups().requireManage(group);
+        GroupUtils.checkAdminGroupRoles(group, auth);
 
         if (rep == null) {
             throw ErrorResponse.error("Group representation is missing", Response.Status.BAD_REQUEST);
@@ -146,6 +147,8 @@ public class GroupResource {
         }
 
         if (!Objects.equals(groupName, group.getName())) {
+            // renaming changes the path of every descendant
+            GroupUtils.checkAdminGroupRolesInSubtree(session, group, auth);
             if (Validation.containsControlCharacters(groupName)) {
                 throw ErrorResponse.error("Group name contains control characters", Response.Status.BAD_REQUEST);
             }
@@ -176,6 +179,7 @@ public class GroupResource {
     @Operation()
     public void deleteGroup() {
         this.auth.groups().requireManage(group);
+        GroupUtils.checkAdminGroupRolesInSubtree(session, group, auth);
         GroupRepresentation groupRepresentation = new GroupRepresentation();
         groupRepresentation.setId(group.getId());
         groupRepresentation.setName(group.getName());
