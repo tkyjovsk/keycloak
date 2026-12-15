@@ -7,6 +7,7 @@ import java.util.Map;
 import jakarta.ws.rs.core.Response;
 
 import org.keycloak.admin.client.resource.RolesResource;
+import org.keycloak.admin.client.resource.WorkflowResource;
 import org.keycloak.admin.client.resource.WorkflowsResource;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
@@ -27,6 +28,8 @@ import org.keycloak.tests.workflow.config.WorkflowsBlockingServerConfig;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.keycloak.models.workflow.expression.EvaluatorUtils.MAX_EXPRESSION_DEPTH;
 import static org.keycloak.models.workflow.expression.EvaluatorUtils.MAX_EXPRESSION_LENGTH;
@@ -126,6 +129,32 @@ public class ExpressionConditionWorkflowTest extends AbstractWorkflowTest {
     public void testExpressionWithUnrecognizedCharacters() {
         assertThat(createWorkflow("!has-role(tester)", false), nullValue());
         assertThat(createWorkflow("!(has-role(tester) or has-role(admin))", false), nullValue());
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedUserAttributeParameters")
+    public void testCreateRejectsMalformedUserAttributeCondition(String parameter) {
+        createWorkflow("has-user-attribute(" + parameter + ")", false);
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedUserAttributeParameters")
+    public void testUpdateRejectsMalformedUserAttributeCondition(String parameter) {
+        String validCondition = "has-user-attribute(plan=gold)";
+        String workflowId = createWorkflow(validCondition);
+        WorkflowResource workflow = managedRealm.admin().workflows().workflow(workflowId);
+        WorkflowRepresentation update = workflow.toRepresentation();
+        update.setConditions("has-user-attribute(" + parameter + ")");
+
+        try (Response response = workflow.update(update)) {
+            assertThat(response.getStatus(), is(Response.Status.BAD_REQUEST.getStatusCode()));
+        }
+
+        assertThat(workflow.toRepresentation().getConditions(), is(validCondition));
+    }
+
+    private static List<String> malformedUserAttributeParameters() {
+        return List.of("", "#plan=gold", "plan=gold\ntier=silver", "plan=gold\nplan=silver");
     }
 
     @Test
