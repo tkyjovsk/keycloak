@@ -45,6 +45,7 @@ import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.testframework.annotations.KeycloakIntegrationTest;
 import org.keycloak.testframework.oauth.OAuthClient;
 import org.keycloak.testframework.oauth.annotations.InjectOAuthClient;
+import org.keycloak.testframework.realm.ClientBuilder;
 import org.keycloak.testframework.ui.annotations.InjectPage;
 import org.keycloak.testframework.ui.annotations.InjectWebDriver;
 import org.keycloak.testframework.ui.page.LoginPage;
@@ -64,6 +65,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItemInArray;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
@@ -525,6 +527,42 @@ public class OrganizationGroupMembershipOIDCMapperTest extends AbstractOrganizat
         Map<String, Object> clientAccess = (Map<String, Object>) resourceAccess.get("org-token-test-client");
         List<String> clientRoles = (List<String>) clientAccess.get("roles");
         assertThat(clientRoles, hasItem("org-token-client-role"));
+    }
+
+    @Test
+    public void testAudienceResolveWithOrganizationGroupClientRole() {
+        enableGroupRoleMappings();
+        OrganizationResource org = realm.admin().organizations().get(createOrganization("acme").getId());
+        MemberRepresentation member = addMember(org);
+        GroupRepresentation group = new GroupRepresentation();
+        group.setName("engineering");
+        String groupId = ApiUtil.getCreatedId(org.groups().addTopLevelGroup(group));
+
+        ClientRepresentation target = ClientBuilder.create("org-token-audience").build();
+        String targetId = ApiUtil.getCreatedId(realm.admin().clients().create(target));
+        realm.cleanup().add(r -> r.clients().get(targetId).remove());
+        var targetRoles = realm.admin().clients().get(targetId).roles();
+        targetRoles.create(new RoleRepresentation("reader", "", false));
+        RoleRepresentation role = targetRoles.get("reader").toRepresentation();
+        org.groups().group(groupId).roles().clientLevel(targetId).add(List.of(role));
+
+        ClientRepresentation requester = ClientBuilder.create("org-token-requester")
+                .secret("password")
+                .directAccessGrantsEnabled()
+                .fullScopeEnabled(false)
+                .build();
+        String requesterId = ApiUtil.getCreatedId(realm.admin().clients().create(requester));
+        realm.cleanup().add(r -> r.clients().get(requesterId).remove());
+        realm.admin().clients().get(requesterId).getScopeMappings().clientLevel(targetId).add(List.of(role));
+
+        oauth.client(requester.getClientId(), requester.getSecret());
+        oauth.scope("openid organization");
+        AccessTokenResponse beforeMembership = oauth.doPasswordGrantRequest(memberEmail, memberPassword);
+        assertThat(oauth.verifyToken(beforeMembership.getAccessToken()).getAudience(), not(hasItemInArray(target.getClientId())));
+
+        org.groups().group(groupId).addMember(member.getId());
+        AccessTokenResponse afterMembership = oauth.doPasswordGrantRequest(memberEmail, memberPassword);
+        assertThat(oauth.verifyToken(afterMembership.getAccessToken()).getAudience(), hasItemInArray(target.getClientId()));
     }
 
     @Test
